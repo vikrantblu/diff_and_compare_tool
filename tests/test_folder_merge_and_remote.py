@@ -8,7 +8,9 @@ import os
 import shutil
 import sys
 import tempfile
+import types
 import unittest
+from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -18,7 +20,7 @@ from tests import ensure_qapp, cleanup_qt_widgets
 from app.core.file_io import read_text_file
 from app.core.folder_compare_engine import FolderCompareEngine
 from app.core.folder_merge_engine import FolderMergeEngine
-from app.core.remote_vfs import BaseRemoteAdapter, RemoteEntry, RemoteVFS
+from app.core.remote_vfs import BaseRemoteAdapter, RemoteEntry, RemoteVFS, SFTPAdapter
 from app.core.session_manager import SessionManager
 from app.ui.dialogs.remote_profile_dialog import RemoteProfileDialog
 from app.ui.folder_merge_view import FolderMergeView
@@ -203,10 +205,148 @@ class TestFolderMergeAndRemote(unittest.TestCase):
         dlg = RemoteProfileDialog()
         dlg.txt_name.setText("qa-ftp")
         dlg.combo_proto.setCurrentText("ftp")
+        self.assertFalse(dlg.txt_known_hosts.isEnabled())
+        self.assertFalse(dlg.btn_known_hosts.isEnabled())
         dlg.txt_host.setText("ftp.example.com")
         uri = dlg.load_into_side("left")
         self.assertEqual(uri, "ftp://qa-ftp")
         dlg.close()
+
+    def test_sftp_adapter_enforces_reject_policy_and_validates_known_hosts(self):
+        class _FakeRejectPolicy:
+            pass
+
+        class _FakeAutoAddPolicy:
+            pass
+
+        class _FakeWarningPolicy:
+            pass
+
+        class _FakeSSHException(Exception):
+            pass
+
+        class _FakeBadHostKeyException(_FakeSSHException):
+            pass
+
+        created_clients = []
+        connect_behavior = {"exc": None}
+
+        class _FakeSFTPClient:
+            def __init__(self):
+                self.closed = False
+
+            def listdir(self, _path):
+                return ["a.txt", "b.txt"]
+
+            def close(self):
+                self.closed = True
+
+        class _FakeSSHClient:
+            def __init__(self):
+                self.system_host_keys_calls = []
+                self.host_keys_calls = []
+                self.policy = None
+                self.connect_kwargs = None
+                self.closed = False
+                created_clients.append(self)
+
+            def load_system_host_keys(self, filename=None):
+                self.system_host_keys_calls.append(filename)
+
+            def load_host_keys(self, filename):
+                self.host_keys_calls.append(filename)
+
+            def set_missing_host_key_policy(self, policy):
+                self.policy = policy
+
+            def connect(self, **kwargs):
+                self.connect_kwargs = kwargs
+                if connect_behavior["exc"] is not None:
+                    raise connect_behavior["exc"]
+
+            def open_sftp(self):
+                return _FakeSFTPClient()
+
+            def close(self):
+                self.closed = True
+
+        fake_paramiko = types.SimpleNamespace(
+            SSHClient=_FakeSSHClient,
+            RejectPolicy=_FakeRejectPolicy,
+            AutoAddPolicy=_FakeAutoAddPolicy,
+            WarningPolicy=_FakeWarningPolicy,
+            SSHException=_FakeSSHException,
+            BadHostKeyException=_FakeBadHostKeyException,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            custom_kh = os.path.join(td, "custom_known_hosts")
+            with open(custom_kh, "w", encoding="utf-8") as f:
+                f.write("sftp.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey\n")
+
+            app_kh = SessionManager.get_known_hosts_file()
+            with open(app_kh, "w", encoding="utf-8") as f:
+                f.write("app.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAppKey\n")
+
+            adapter = SFTPAdapter()
+            profile = {
+                "protocol": "sftp",
+                "host": "sftp.example.com",
+                "port": 2222,
+                "username": "deploy",
+                "base_path": "var/data",
+                "known_hosts_path": custom_kh,
+            }
+
+            with patch("app.core.remote_vfs.HAS_PARAMIKO", True), patch("app.core.remote_vfs.paramiko", fake_paramiko):
+                ok, msg = adapter.test_connection(profile, secret="s3cr3t")
+                self.assertTrue(ok, msg)
+                self.assertIn("2 top-level items", msg)
+
+                client = created_clients[-1]
+                self.assertIsInstance(client.policy, _FakeRejectPolicy)
+                self.assertNotIsInstance(client.policy, _FakeAutoAddPolicy)
+                self.assertNotIsInstance(client.policy, _FakeWarningPolicy)
+                self.assertIn(None, client.system_host_keys_calls)
+                self.assertIn(app_kh, client.host_keys_calls)
+                self.assertIn(custom_kh, client.host_keys_calls)
+                self.assertTrue(client.closed)
+
+                # Unknown host rejected by RejectPolicy -> clean teardown + actionable message
+                connect_behavior["exc"] = _FakeSSHException("Server 'sftp.example.com' not found in known_hosts")
+                ok_unk, msg_unk = adapter.test_connection(profile)
+                self.assertFalse(ok_unk)
+                self.assertIn("not in known_hosts", msg_unk)
+                self.assertTrue(created_clients[-1].closed)
+
+                # Host key mismatch -> BadHostKeyException guidance
+                connect_behavior["exc"] = _FakeBadHostKeyException("Host key for server 'sftp.example.com' does not match!")
+                ok_bad, msg_bad = adapter.test_connection(profile)
+                self.assertFalse(ok_bad)
+                self.assertIn("host key mismatch", msg_bad.lower())
+                self.assertTrue(created_clients[-1].closed)
+
+                # Explicit missing known_hosts_path fails loudly with FileNotFoundError
+                connect_behavior["exc"] = None
+                bad_profile = dict(profile, known_hosts_path=os.path.join(td, "does_not_exist"))
+                ok_missing, msg_missing = adapter.test_connection(bad_profile)
+                self.assertFalse(ok_missing)
+                self.assertIn("known_hosts file not found", msg_missing)
+
+        # Verify RemoteProfileDialog persists known_hosts_path for SFTP profiles
+        dlg = RemoteProfileDialog()
+        try:
+            dlg.combo_proto.setCurrentText("sftp")
+            self.assertTrue(dlg.txt_known_hosts.isEnabled())
+            self.assertTrue(dlg.btn_known_hosts.isEnabled())
+            dlg.txt_name.setText("secure-sftp")
+            dlg.txt_host.setText("sftp.example.com")
+            dlg.txt_known_hosts.setText("~/.ssh/known_hosts_prod")
+            self.assertTrue(dlg.save_current_profile())
+            saved_cfg = SessionManager.get_remote_profiles().get("secure-sftp", {})
+            self.assertEqual(saved_cfg.get("known_hosts_path"), "~/.ssh/known_hosts_prod")
+        finally:
+            dlg.close()
 
     def test_github_pages_workflow_exists(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

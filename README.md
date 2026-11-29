@@ -44,7 +44,7 @@
 
 3. **📁 Folder, 3-Way Folder Merge, Archive & Remote Comparison Suite**:
    - **True 3-Way Folder Merge Studio**: Compares **Mine (Left)**, **Base (Ancestor)**, and **Theirs (Right)** trees, auto-resolves safe additions/deletions/modifications, flags true conflicts, lets you drill down into 3-Way Text Merge on any file, and writes the merged output cleanly.
-   - **Remote Filesystem Profiles (`sftp://`, `s3://`, `ftp://`, `ftps://`)**: Connect remote SSH/SFTP hosts, Amazon S3 / MinIO buckets, or FTP/FTPS servers directly in Folder Compare and open remote files side-by-side without saving plaintext passwords to disk.
+   - **Remote Filesystem Profiles (`sftp://`, `s3://`, `ftp://`, `ftps://`)**: Connect remote SSH/SFTP hosts (with strict OpenSSH `known_hosts` host-key verification), Amazon S3 / MinIO buckets, or FTP/FTPS servers directly in Folder Compare and open remote files side-by-side without saving plaintext passwords to disk.
    - **Flatten Folders Mode (`Flatten`)**: View all files across nested directory hierarchies in one sortable list by relative path.
    - **±2s Timestamp Tolerance & BLAKE3**: Handles FAT/SMB/DST timestamp skew alongside SHA-256, BLAKE3, and Rules-Based modes.
    - **Interactive Folder Sync Hub (`Sync Hub...`)**: Supports Mirror L->R, Bi-directional Sync, and Update Left/Right with per-row checkboxes and Windows Recycle Bin safe-delete support.

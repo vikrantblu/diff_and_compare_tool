@@ -28,7 +28,7 @@ class RemoteProfileDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Remote Filesystem Profiles (SFTP / S3 / FTP)")
-        self.resize(760, 520)
+        self.resize(760, 560)
         self.selected_side = None
         self.selected_uri = None
 
@@ -127,12 +127,22 @@ class RemoteProfileDialog(QDialog):
         key_row = QHBoxLayout()
         self.txt_key_path = QLineEdit()
         self.txt_key_path.setPlaceholderText("~/.ssh/id_ed25519 (optional for SFTP)")
-        btn_key = QPushButton("Browse...")
-        btn_key.setFixedHeight(26)
-        btn_key.clicked.connect(self._browse_key)
+        self.btn_key = QPushButton("Browse...")
+        self.btn_key.setFixedHeight(26)
+        self.btn_key.clicked.connect(self._browse_key)
         key_row.addWidget(self.txt_key_path, 1)
-        key_row.addWidget(btn_key)
+        key_row.addWidget(self.btn_key)
         form.addRow("SSH Private Key:", key_row)
+
+        kh_row = QHBoxLayout()
+        self.txt_known_hosts = QLineEdit()
+        self.txt_known_hosts.setPlaceholderText("~/.ssh/known_hosts (optional custom known_hosts for SFTP)")
+        self.btn_known_hosts = QPushButton("Browse...")
+        self.btn_known_hosts.setFixedHeight(26)
+        self.btn_known_hosts.clicked.connect(self._browse_known_hosts)
+        kh_row.addWidget(self.txt_known_hosts, 1)
+        kh_row.addWidget(self.btn_known_hosts)
+        form.addRow("SSH Known Hosts:", kh_row)
 
         self.txt_pass_env = QLineEdit()
         self.txt_pass_env.setPlaceholderText("Env var holding password / secret key (e.g. MY_SFTP_PASS)")
@@ -198,11 +208,19 @@ class RemoteProfileDialog(QDialog):
         self.txt_region.setEnabled(is_s3)
         self.txt_aws_profile.setEnabled(is_s3)
         self.txt_key_path.setEnabled(is_sftp)
+        self.btn_key.setEnabled(is_sftp)
+        self.txt_known_hosts.setEnabled(is_sftp)
+        self.btn_known_hosts.setEnabled(is_sftp)
 
     def _browse_key(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select SSH Private Key")
         if p:
             self.txt_key_path.setText(p)
+
+    def _browse_known_hosts(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Select SSH known_hosts File")
+        if p:
+            self.txt_known_hosts.setText(p)
 
     def _clear_form(self):
         self.txt_name.clear()
@@ -214,6 +232,7 @@ class RemoteProfileDialog(QDialog):
         self.txt_user.clear()
         self.txt_aws_profile.clear()
         self.txt_key_path.clear()
+        self.txt_known_hosts.clear()
         self.txt_pass_env.clear()
         self.txt_session_secret.clear()
         self.lbl_status.setText("New profile")
@@ -246,6 +265,7 @@ class RemoteProfileDialog(QDialog):
         self.txt_user.setText(cfg.get("username", ""))
         self.txt_aws_profile.setText(cfg.get("aws_profile", ""))
         self.txt_key_path.setText(cfg.get("key_path", ""))
+        self.txt_known_hosts.setText(cfg.get("known_hosts_path", ""))
         self.txt_pass_env.setText(cfg.get("password_env", ""))
         self.txt_session_secret.setText(RemoteVFS.get_session_secret(name) or "")
 
@@ -264,6 +284,7 @@ class RemoteProfileDialog(QDialog):
             "username": self.txt_user.text().strip(),
             "aws_profile": self.txt_aws_profile.text().strip(),
             "key_path": self.txt_key_path.text().strip(),
+            "known_hosts_path": self.txt_known_hosts.text().strip(),
             "password_env": self.txt_pass_env.text().strip(),
         }
 

@@ -40,6 +40,10 @@ class SessionManager:
         return os.path.join(cls.get_storage_dir(), "remote_profiles.json")
 
     @classmethod
+    def get_known_hosts_file(cls) -> str:
+        return os.path.join(cls.get_storage_dir(), "known_hosts")
+
+    @classmethod
     def save_session(cls, tabs_data: List[Dict[str, Any]], active_tab_index: int = 0) -> bool:
         """Saves current open tabs to disk for automatic session restoration."""
         try:

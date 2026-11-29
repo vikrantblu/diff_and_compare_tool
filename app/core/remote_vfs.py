@@ -8,6 +8,8 @@ Enables seamless browsing, comparison, and file reading across remote targets vi
 
 Secrets are resolved at runtime via SSH key paths, environment variables (`password_env`),
 AWS CLI profiles, or in-memory session secrets (never stored plaintext on disk).
+SFTP connections enforce strict SSH host-key verification (`RejectPolicy`) against system
+and user OpenSSH `known_hosts` files to prevent man-in-the-middle (MITM) attacks.
 """
 
 import ftplib
@@ -25,6 +27,7 @@ try:
     import paramiko
     HAS_PARAMIKO = True
 except ImportError:
+    paramiko = None  # type: ignore[assignment]
     HAS_PARAMIKO = False
 
 try:
@@ -68,20 +71,58 @@ class BaseRemoteAdapter:
 
 
 class SFTPAdapter(BaseRemoteAdapter):
-    """SSH/SFTP backend powered by Paramiko."""
+    """SSH/SFTP backend powered by Paramiko with strict SSH host-key verification."""
+
+    @staticmethod
+    def _load_trusted_host_keys(client: Any, profile: Dict[str, Any]) -> None:
+        """
+        Loads trusted OpenSSH known_hosts entries from system/user defaults,
+        application storage, and any profile-configured `known_hosts_path`.
+        """
+        client.load_system_host_keys()
+
+        default_candidates = [os.path.expanduser("~/.ssh/known_hosts")]
+        if os.name == "nt":
+            prog_data = os.environ.get("ProgramData", r"C:\ProgramData")
+            default_candidates.append(os.path.join(prog_data, "ssh", "ssh_known_hosts"))
+        else:
+            default_candidates.append("/etc/ssh/ssh_known_hosts")
+
+        for candidate in default_candidates:
+            if candidate and os.path.isfile(candidate):
+                try:
+                    client.load_system_host_keys(candidate)
+                except OSError:
+                    pass
+
+        app_known_hosts = SessionManager.get_known_hosts_file()
+        if app_known_hosts and os.path.isfile(app_known_hosts):
+            client.load_host_keys(app_known_hosts)
+
+        raw_custom_kh = (profile.get("known_hosts_path") or "").strip()
+        if raw_custom_kh:
+            custom_kh = os.path.expanduser(raw_custom_kh)
+            if not os.path.isfile(custom_kh):
+                raise FileNotFoundError(f"Configured SSH known_hosts file not found: {custom_kh}")
+            client.load_host_keys(custom_kh)
 
     def _connect(self, profile: Dict[str, Any], secret: Optional[str]):
-        if not HAS_PARAMIKO:
+        if not HAS_PARAMIKO or paramiko is None:
             raise ImportError("Paramiko is not installed. Install with `pip install paramiko`.")
         host = profile.get("host", "").strip()
         port = int(profile.get("port") or 22)
         username = profile.get("username", "").strip() or os.environ.get("USERNAME", "")
-        key_path = (profile.get("key_path") or "").strip()
+        raw_key_path = (profile.get("key_path") or "").strip()
+        key_path = os.path.expanduser(raw_key_path) if raw_key_path else ""
         env_var = (profile.get("password_env") or "").strip()
         password = secret if secret else (os.environ.get(env_var) if env_var else None)
 
         client = paramiko.SSHClient()
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        self._load_trusted_host_keys(client, profile)
+        # Enforce strict SSH host-key validation (CWE-295 / CodeQL py/paramiko-missing-host-key-validation)
+        # so unknown or untrusted server keys are rejected rather than accepted without verification.
+        client.set_missing_host_key_policy(paramiko.RejectPolicy())
+
         kwargs: Dict[str, Any] = {
             "hostname": host,
             "port": port,
@@ -92,9 +133,13 @@ class SFTPAdapter(BaseRemoteAdapter):
             kwargs["key_filename"] = key_path
         if password:
             kwargs["password"] = password
-        client.connect(**kwargs)
-        sftp = client.open_sftp()
-        return client, sftp
+        try:
+            client.connect(**kwargs)
+            sftp = client.open_sftp()
+            return client, sftp
+        except Exception:
+            client.close()
+            raise
 
     def list_entries(self, profile: Dict[str, Any], sub_path: str, secret: Optional[str] = None) -> List[RemoteEntry]:
         root_rel = _join_remote_rel(profile.get("base_path", ""), sub_path)
@@ -148,12 +193,30 @@ class SFTPAdapter(BaseRemoteAdapter):
     def test_connection(self, profile: Dict[str, Any], secret: Optional[str] = None) -> Tuple[bool, str]:
         try:
             client, sftp = self._connect(profile, secret)
-            root_rel = "/" + _join_remote_rel(profile.get("base_path", ""), "")
-            items = sftp.listdir(root_rel)
-            sftp.close()
-            client.close()
+            try:
+                root_rel = "/" + _join_remote_rel(profile.get("base_path", ""), "")
+                items = sftp.listdir(root_rel)
+            finally:
+                sftp.close()
+                client.close()
             return True, f"Connected via SFTP ({len(items)} top-level items in {root_rel})"
         except Exception as e:
+            msg = str(e)
+            if HAS_PARAMIKO and paramiko is not None:
+                bad_key_cls = getattr(paramiko, "BadHostKeyException", None)
+                if isinstance(bad_key_cls, type) and isinstance(e, bad_key_cls):
+                    return (
+                        False,
+                        f"SFTP host key mismatch for '{profile.get('host', '')}': {e}. "
+                        "Verify the server fingerprint before updating known_hosts.",
+                    )
+            if "not found in known_hosts" in msg.lower():
+                host = profile.get("host", "").strip() or "<host>"
+                return (
+                    False,
+                    f"SFTP host '{host}' is not in known_hosts ({e}). "
+                    "Add its verified host key to ~/.ssh/known_hosts or specify a Known Hosts file.",
+                )
             return False, f"SFTP error: {e}"
 
 
