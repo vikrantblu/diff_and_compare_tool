@@ -44,15 +44,29 @@ Name: "apppaths"; Description: "Register App Paths (launch via Win+R or Command 
 [Files]
 Source: "..\dist\diff_and_compare\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\app_icon.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
-Source: "Install-DiffAndCompare.ps1"; DestDir: "{app}"; Flags: ignoreversion
-Source: "Uninstall-DiffAndCompare.ps1"; DestDir: "{app}"; DestName: "uninstall.ps1"; Flags: ignoreversion
-Source: "Uninstall.cmd"; DestDir: "{app}"; DestName: "uninstall.cmd"; Flags: ignoreversion
+
+[InstallDelete]
+; Remove duplicate arch-suffixed executables and legacy script-installer artifacts on upgrade
+Type: files; Name: "{app}\diff_and_compare_x64.exe"
+Type: files; Name: "{app}\diff_and_compare_arm64.exe"
+Type: files; Name: "{app}\Install-DiffAndCompare.ps1"
+Type: files; Name: "{app}\Register-Win32ContextMenu.reg"
+Type: files; Name: "{app}\Unregister-Win32ContextMenu.reg"
+Type: files; Name: "{app}\uninstall.ps1"
+Type: files; Name: "{app}\uninstall.cmd"
+Type: files; Name: "{autoprograms}\diff_and_compare_tool.lnk"
+Type: files; Name: "{autodesktop}\diff_and_compare_tool.lnk"
+Type: files; Name: "{userprograms}\diff_and_compare_tool.lnk"
+Type: files; Name: "{userdesktop}\diff_and_compare_tool.lnk"
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\app_icon.ico"; Comment: "Multi-Format Diff & 3-Way Merge Studio"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\app_icon.ico"; Tasks: desktopicon
 
 [Registry]
+; Clean up legacy script-installer Uninstall entry so only one app appears in Installed Apps
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\diff_and_compare_tool"; ValueType: none; Flags: deletekey
+
 ; 1. Explorer Context Menu: All Files
 Root: HKCU; Subkey: "Software\Classes\*\shell\DiffAndCompareToolCompare"; ValueType: string; ValueData: "Compare with Diff & Compare Pro"; Tasks: contextmenu; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\*\shell\DiffAndCompareToolCompare"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\assets\app_icon.ico"""; Tasks: contextmenu

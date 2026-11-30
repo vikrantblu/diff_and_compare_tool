@@ -1,9 +1,9 @@
 @echo off
 setlocal
-title diff_and_compare_tool Setup
+title Diff ^& Compare Pro Setup
 
 echo ========================================================
-echo   Launching diff_and_compare_tool Installer...
+echo   Launching Diff ^& Compare Pro Installer...
 echo ========================================================
 echo.
 

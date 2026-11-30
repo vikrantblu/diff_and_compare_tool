@@ -76,9 +76,11 @@ try {
 
 # 4. Remove Windows Installed Apps entry
 Write-UninstallerLog "Removing Windows Installed Apps registration..." "Cyan"
-try {
-    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree("Software\Microsoft\Windows\CurrentVersion\Uninstall\diff_and_compare_tool", $false)
-} catch {}
+foreach ($unKey in @("diff_and_compare_tool", "{E681BC45-8B29-45C0-94C3-956BDFF5F810}_is1")) {
+    try {
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree("Software\Microsoft\Windows\CurrentVersion\Uninstall\$unKey", $false)
+    } catch {}
+}
 
 # 5. Remove from User PATH
 Write-UninstallerLog "Removing from User PATH..." "Cyan"
@@ -94,6 +96,8 @@ try {
 # 6. Remove Shortcuts
 Write-UninstallerLog "Removing shortcuts..." "Cyan"
 $shortcuts = @(
+    "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Diff & Compare Pro.lnk",
+    "$env:USERPROFILE\Desktop\Diff & Compare Pro.lnk",
     "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\diff_and_compare_tool.lnk",
     "$env:USERPROFILE\Desktop\diff_and_compare_tool.lnk"
 )

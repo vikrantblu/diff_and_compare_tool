@@ -84,8 +84,9 @@ def build():
             shutil.copytree(target_dir, dist_base)
             built_exe = os.path.join(dist_base, f"diff_and_compare_{target}.exe")
             std_exe = os.path.join(dist_base, "diff_and_compare.exe")
-            if os.path.isfile(built_exe) and not os.path.isfile(std_exe):
-                shutil.copy2(built_exe, std_exe)
+            if os.path.isfile(built_exe):
+                # Rename arch-suffixed executable so packaged distributions never ship duplicate binaries
+                os.replace(built_exe, std_exe)
 
         from windows.package_installer import main as run_packager
         run_packager()

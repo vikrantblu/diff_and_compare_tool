@@ -61,8 +61,16 @@ Write-InstallerLog "Destination directory:     $InstallDir" "White"
 # 2. Terminate any running instances of the application
 $running = Get-Process -Name "diff_and_compare", "diff_and_compare_tool", "diff_and_compare_x64" -ErrorAction SilentlyContinue
 if ($running) {
-    Write-InstallerLog "Closing running instances of diff_and_compare..." "Yellow"
+    Write-InstallerLog "Closing running instances of Diff & Compare Pro..." "Yellow"
     $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+}
+
+# Remove an earlier Inno Setup installation in the target directory to prevent duplicate Installed Apps entries
+$innoUnins = Join-Path $InstallDir "unins000.exe"
+if (Test-Path $innoUnins) {
+    Write-InstallerLog "Removing previous Inno Setup installation before upgrading..." "Yellow"
+    Start-Process -FilePath $innoUnins -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
     Start-Sleep -Milliseconds 500
 }
 
@@ -73,6 +81,14 @@ if (-not (Test-Path $InstallDir)) {
 
 Write-InstallerLog "Deploying program files..." "Cyan"
 Copy-Item -Path "$SourceDir\*" -Destination $InstallDir -Recurse -Force -Exclude "*.log","*.tmp"
+
+# Clean up any legacy arch-suffixed executables so only diff_and_compare.exe remains
+foreach ($legacyExe in @("diff_and_compare_x64.exe", "diff_and_compare_arm64.exe")) {
+    $legacyPath = Join-Path $InstallDir $legacyExe
+    if (Test-Path $legacyPath) {
+        Remove-Item -Path $legacyPath -Force -ErrorAction SilentlyContinue
+    }
+}
 
 # Ensure assets directory and icon are at root of install directory
 $targetIcon = Join-Path $InstallDir "assets\app_icon.ico"
@@ -117,22 +133,30 @@ if (-not $NoShortcuts) {
     $wsh = New-Object -ComObject WScript.Shell
 
     $startMenuDir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"
-    $startShortcutPath = Join-Path $startMenuDir "diff_and_compare_tool.lnk"
+    $legacyStartShortcut = Join-Path $startMenuDir "diff_and_compare_tool.lnk"
+    if (Test-Path $legacyStartShortcut) {
+        Remove-Item -Path $legacyStartShortcut -Force -ErrorAction SilentlyContinue
+    }
+    $startShortcutPath = Join-Path $startMenuDir "Diff & Compare Pro.lnk"
     $shortcut = $wsh.CreateShortcut($startShortcutPath)
     $shortcut.TargetPath = $targetExe
     $shortcut.WorkingDirectory = $InstallDir
     $shortcut.IconLocation = "$targetIcon,0"
-    $shortcut.Description = "diff_and_compare_tool - Multi-Format Diff & 3-Way Merge Studio"
+    $shortcut.Description = "Diff & Compare Pro - Multi-Format Diff & 3-Way Merge Studio"
     $shortcut.Save()
 
+    $legacyDesktopShortcut = "$env:USERPROFILE\Desktop\diff_and_compare_tool.lnk"
+    if (Test-Path $legacyDesktopShortcut) {
+        Remove-Item -Path $legacyDesktopShortcut -Force -ErrorAction SilentlyContinue
+    }
     if ($DesktopShortcut) {
         Write-InstallerLog "Creating Desktop shortcut..." "Cyan"
-        $desktopShortcutPath = "$env:USERPROFILE\Desktop\diff_and_compare_tool.lnk"
+        $desktopShortcutPath = "$env:USERPROFILE\Desktop\Diff & Compare Pro.lnk"
         $dShortcut = $wsh.CreateShortcut($desktopShortcutPath)
         $dShortcut.TargetPath = $targetExe
         $dShortcut.WorkingDirectory = $InstallDir
         $dShortcut.IconLocation = "$targetIcon,0"
-        $dShortcut.Description = "diff_and_compare_tool"
+        $dShortcut.Description = "Diff & Compare Pro"
         $dShortcut.Save()
     }
 }
@@ -158,9 +182,9 @@ if (-not $NoContextMenu) {
     )
 
     $menuItems = @(
-        @{ Key = "DiffAndCompareToolCompare";    Title = "Compare with diff_and_compare_tool"; Flag = "--compare" },
-        @{ Key = "DiffAndCompareToolSelectLeft";  Title = "diff_and_compare_tool: Select Left"; Flag = "--select-left" },
-        @{ Key = "DiffAndCompareToolSelectRight"; Title = "diff_and_compare_tool: Select Right"; Flag = "--select-right" }
+        @{ Key = "DiffAndCompareToolCompare";    Title = "Compare with Diff & Compare Pro"; Flag = "--compare" },
+        @{ Key = "DiffAndCompareToolSelectLeft";  Title = "Diff & Compare Pro: Select Left"; Flag = "--select-left" },
+        @{ Key = "DiffAndCompareToolSelectRight"; Title = "Diff & Compare Pro: Select Right"; Flag = "--select-right" }
     )
 
     foreach ($target in $regTargets) {
@@ -198,9 +222,9 @@ if (-not $NoAppPaths) {
 Write-InstallerLog "Registering in Windows Installed Apps..." "Cyan"
 $unSubKey = "Software\Microsoft\Windows\CurrentVersion\Uninstall\diff_and_compare_tool"
 $uk = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($unSubKey)
-$uk.SetValue("DisplayName", "diff_and_compare_tool")
+$uk.SetValue("DisplayName", "Diff & Compare Pro")
 $uk.SetValue("DisplayVersion", "1.1.0")
-$uk.SetValue("Publisher", "diff_and_compare_tool")
+$uk.SetValue("Publisher", "Diff & Compare Pro")
 $uk.SetValue("DisplayIcon", "$targetExe,0")
 $uk.SetValue("InstallLocation", $InstallDir)
 $uk.SetValue("UninstallString", "`"$uninstallCmd`"")
